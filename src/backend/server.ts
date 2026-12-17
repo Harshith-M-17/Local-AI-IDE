@@ -16,6 +16,8 @@ import { MAX_FILES } from "../tools/project.js";
 import { ProjectRunner } from "./services/project-runner.js";
 import { ApplicationService } from "./services/application-service.js";
 import { EventBus } from "./events/event-bus.js";
+import { checkRequestSource } from "./security.js";
+import { serveFrontend } from "./static.js";
 import type { AgentEvent } from "../events/agent-events.js";
 
 const MAX_BODY_SIZE = 2 * 1024 * 1024;
@@ -27,8 +29,6 @@ function sendJson(
 ): void {
   response.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type",
   });
   response.end(JSON.stringify(body));
 }
@@ -102,9 +102,22 @@ async function handleRequest(
   service: ApplicationService,
   runner: ProjectRunner
 ): Promise<void> {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+
+  const refusal = checkRequestSource(request.headers);
+
+  if (refusal) {
+    sendError(response, 403, refusal);
+    return;
+  }
+
+  if (request.headers.origin) {
+    response.setHeader("Access-Control-Allow-Origin", request.headers.origin);
+    response.setHeader("Vary", "Origin");
+  }
+
   if (request.method === "OPTIONS") {
     response.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "Content-Type",
       "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     });
@@ -267,7 +280,6 @@ async function handleRequest(
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
-      "Access-Control-Allow-Origin": "*",
     });
 
     const lastEventId = Number(request.headers["last-event-id"]);
@@ -389,20 +401,20 @@ async function handleRequest(
   }
 
   if (
-    request.method === "POST" &&
-    pathname === "/api/terminal"
+    request.method === "GET" &&
+    !pathname.startsWith("/api/") &&
+    await serveFrontend(pathname, response)
   ) {
-    const body = await readJsonBody(request);
-    const command = requiredString(body, "command");
-    sendJson(
-      response,
-      200,
-      await service.runTerminal(command)
-    );
     return;
   }
 
-  sendError(response, 404, "Route not found.");
+  sendError(
+    response,
+    404,
+    pathname === "/"
+      ? "The frontend is not built. Run: npm run build"
+      : "Route not found."
+  );
 }
 
 export function createBackendServer() {
@@ -410,7 +422,7 @@ export function createBackendServer() {
   const service = new ApplicationService(eventBus);
   const runner = new ProjectRunner();
 
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     void handleRequest(request, response, service, runner).catch(
       (error: unknown) => {
         sendError(
@@ -423,4 +435,6 @@ export function createBackendServer() {
       }
     );
   });
+
+  return { server, stopProject: () => runner.stop() };
 }

@@ -12,8 +12,10 @@ import type {
   WorkspaceResponse,
 } from "./types.js";
 
+// In production the backend serves this page, so the API is on the same origin.
 const API_BASE =
-  import.meta.env.VITE_API_URL ?? "http://127.0.0.1:3000";
+  import.meta.env.VITE_API_URL ??
+  (import.meta.env.PROD ? window.location.origin : "http://127.0.0.1:3000");
 
 async function request<T>(
   path: string,
@@ -163,14 +165,5 @@ export const api = {
 
   getGitStatus(): Promise<OperationResponse> {
     return request("/api/git/status");
-  },
-
-  runTerminal(
-    command: string
-  ): Promise<OperationResponse> {
-    return request("/api/terminal", {
-      method: "POST",
-      body: JSON.stringify({ command }),
-    });
   },
 };

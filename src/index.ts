@@ -1,4 +1,4 @@
-
+import "./env.js";
 import { createInterface } from "node:readline/promises";
 import { runAgent } from "./ai/agent.js";
 import type {

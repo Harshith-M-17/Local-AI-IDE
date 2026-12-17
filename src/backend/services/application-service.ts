@@ -370,17 +370,4 @@ export class ApplicationService {
       result,
     };
   }
-
-  async runTerminal(
-    command: string
-  ): Promise<OperationResponse> {
-    const result = await executeTool({
-      name: "run_terminal",
-      arguments: { command },
-    });
-
-    return result.startsWith("TOOL ERROR:")
-      ? { success: false, error: result }
-      : { success: true, result };
-  }
 }

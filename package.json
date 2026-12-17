@@ -1,19 +1,27 @@
 {
   "name": "local-ai-ide",
   "version": "0.1.0",
+  "description": "A local-first code editor with an AI coding agent that runs on your own machine through Ollama.",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
-    "agent": "tsx src/index.ts",
-    "agent:check": "tsc --noEmit",
+    "start": "npm run build && npm run backend",
+    "dev": "vite",
+    "build": "vite build",
     "backend": "tsx src/backend/index.ts",
+    "agent": "tsx src/index.ts",
+    "check": "npm run agent:check && npm run frontend:check",
+    "agent:check": "tsc --noEmit",
+    "frontend:check": "tsc --noEmit -p tsconfig.frontend.json",
+    "test": "npm run test:intelligence && npm run test:diagnostics && npm run test:reliability && npm run test:agent && npm run test:server",
     "test:intelligence": "tsx src/tools/code-intelligence.test.ts",
     "test:diagnostics": "tsx src/tools/diagnostics.test.ts",
     "test:reliability": "tsx src/ai/agent-reliability.test.ts",
     "test:agent": "OLLAMA_URL=http://127.0.0.1:9 tsx src/ai/agent-acceptance.test.ts",
-    "dev": "vite",
-    "build": "vite build",
-    "frontend:check": "tsc --noEmit -p tsconfig.frontend.json"
+    "test:server": "tsx src/backend/server.test.ts"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
