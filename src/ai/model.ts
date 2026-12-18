@@ -31,6 +31,8 @@ export class ModelError extends Error {
 export type AskOptions = {
   /** Raised by the agent to escape deterministic repetition after failures. */
   temperature?: number;
+  /** For whole files; the default cap suits tool calls. */
+  maxTokens?: number;
 };
 
 export async function askAI(
@@ -38,6 +40,10 @@ export async function askAI(
   options: AskOptions = {}
 ) {
   let response: Response;
+  // A long file takes proportionally longer to generate.
+  const timeout = Math.ceil(
+    MODEL_TIMEOUT_MS * Math.max(1, (options.maxTokens ?? 0) / MAX_OUTPUT_TOKENS)
+  );
 
   try {
     response = await fetch(
@@ -54,10 +60,10 @@ export async function askAI(
           options: {
             temperature: options.temperature ?? 0,
             num_ctx: 8192,
-            num_predict: MAX_OUTPUT_TOKENS,
+            num_predict: Math.max(options.maxTokens ?? 0, MAX_OUTPUT_TOKENS),
           },
         }),
-        signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeout),
       }
     );
   } catch (error) {
@@ -67,7 +73,7 @@ export async function askAI(
     ) {
       throw new ModelError(
         "MODEL_TIMEOUT",
-        `Ollama did not respond within ${MODEL_TIMEOUT_MS / 1000}s.`
+        `Ollama did not respond within ${Math.round(timeout / 1000)}s.`
       );
     }
 

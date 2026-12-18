@@ -70,11 +70,9 @@ export class ProjectRunner {
     this.exitCode = undefined;
     this.push(`$ npm run ${script}${port ? ` (PORT=${port})` : ""}`);
 
-    // PORT is the IDE's own port; inheriting it would make the project collide.
-    const { PORT: _idePort, ...env } = process.env;
     const child = spawn("npm", ["run", script], {
       cwd: root,
-      env: { ...env, ...(port ? { PORT: port } : {}) },
+      env: { ...process.env, ...(port ? { PORT: port } : {}) },
       // Own process group, so stopping kills the dev server's children too.
       detached: true,
     });

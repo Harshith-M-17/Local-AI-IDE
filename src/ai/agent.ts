@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import {
   askModelText,
   ModelError,
+  type AskOptions,
   type ChatMessage,
 } from "./model.js";
+import { wantsProject } from "./new-project.js";
+import { buildProject, isEmptyProject } from "./project-builder.js";
 import { executeTool } from "./tool-executor.js";
 import {
   createLocalDiff,
@@ -80,6 +83,8 @@ export type AgentResult = {
   intent?: AgentIntent;
   diagnostics?: CodeDiagnostic[];
   stopReason?: string;
+  /** Main file of a newly built project, to open in the editor. */
+  entry?: string;
 };
 
 export type AgentRunOptions = {
@@ -94,8 +99,10 @@ export type AgentRunOptions = {
   /** Override the model call (tests, alternative backends). */
   askModel?: (
     messages: ChatMessage[],
-    options?: { temperature?: number }
+    options?: AskOptions
   ) => Promise<string>;
+  /** Loads a page of a new project and returns the errors it raises. */
+  checkPage?: (file: string) => Promise<string[]>;
 };
 
 function createResult(
@@ -614,7 +621,12 @@ export function classifyIntent(
     return "READ_ONLY";
   }
 
-  if (mutationIntent.test(normalized)) {
+  // "make" and "build" are often nouns in questions, so only count them here.
+  if (
+    mutationIntent.test(normalized) ||
+    (!readOnlyIntent.test(normalized) &&
+      /\b(make|build|implement|generate|develop)\b/.test(normalized))
+  ) {
     return "MODIFY";
   }
 
@@ -817,6 +829,18 @@ export async function runAgent(
     status: intent,
     data: { intent },
   });
+
+  if (
+    intent !== "READ_ONLY" &&
+    wantsProject(userRequest) &&
+    await isEmptyProject().catch(() => false)
+  ) {
+    return buildProject(userRequest, {
+      emitEvent,
+      askModel,
+      ...(options.checkPage ? { checkPage: options.checkPage } : {}),
+    });
+  }
 
   const trackedChanges = new Map<string, TrackedChange>();
   const successfulEdits: EditIntent[] = [];

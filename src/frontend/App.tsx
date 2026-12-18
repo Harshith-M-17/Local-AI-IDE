@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
+import { wantsSeparateProject } from "../ai/new-project.js";
 import { api } from "../api/client.js";
 import type {
   AgentEvent,
@@ -7,7 +8,9 @@ import type {
   ApprovalPayload,
   DiagnosticsEventData,
   HealthResponse,
+  ProjectTemplate,
   RunnerStatus,
+  WorkspaceResponse,
 } from "../api/types.js";
 import {
   eventDetail,
@@ -235,7 +238,7 @@ function ResultCard({ result, onOpen }: { result: AgentResult; onOpen: (path: st
     <div className={`result-card ${result.success ? "is-success" : "is-failed"}`}>
       <div className="result-heading">
         <span className="result-mark">{result.success ? "✓" : "×"}</span>
-        <strong>{result.success ? (changed.length ? "Change verified" : "Done") : "Stopped"}</strong>
+        <strong>{result.success ? (result.entry ? "Project created" : changed.length ? "Change verified" : "Done") : "Stopped"}</strong>
         {result.intent && <span className="result-intent">{result.intent.replace("_", " ").toLowerCase()}</span>}
       </div>
       {reason && <div className="result-reason">{reason}</div>}
@@ -263,16 +266,22 @@ function TerminalOutput({
   onInstall,
   onStart,
   onStop,
+  onOpen,
 }: {
   events: AgentEvent[];
   runner: RunnerStatus | null;
   busy: string | null;
   onInstall: () => void;
-  onStart: () => void;
+  onStart: (port: string) => void;
   onStop: () => void;
+  onOpen: (url: string) => void;
 }) {
+  const address = runner?.running
+    ? runner.output.join("\n").match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+[^\s]*/g)?.at(-1)
+    : undefined;
   const terminalEvents = events.filter((event) => event.type.startsWith("terminal."));
   const endRef = useRef<HTMLDivElement>(null);
+  const [port, setPort] = useState("");
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [runner?.output.length]);
@@ -284,8 +293,14 @@ function TerminalOutput({
           {busy === "install" ? "Installing…" : "npm install"}
         </button>
         {runner?.running
-          ? <button className="runner-stop" onClick={onStop}>Stop</button>
-          : <button onClick={onStart} disabled={Boolean(busy)}>{busy === "start" ? "Starting…" : "Start project"}</button>}
+          ? <>
+            <button className="runner-stop" onClick={onStop}>Stop</button>
+            {address && <button onClick={() => onOpen(address)}>Open in browser</button>}
+          </>
+          : <>
+            <button onClick={() => onStart(port.trim())} disabled={Boolean(busy)}>{busy === "start" ? "Starting…" : "Start project"}</button>
+            <input className="runner-port" value={port} onChange={(event) => setPort(event.target.value)} placeholder="Default port" aria-label="Port" inputMode="numeric" />
+          </>}
         <span className="runner-state">
           {runner?.running
             ? `running: npm run ${runner.script}`
@@ -345,15 +360,40 @@ function ApprovalCard({
   );
 }
 
+const TEMPLATES: { id: ProjectTemplate; name: string; detail: string }[] = [
+  { id: "node-ts", name: "TypeScript", detail: "A small Node.js starter" },
+  { id: "react", name: "React", detail: "Vite and TypeScript" },
+  { id: "nestjs", name: "NestJS API", detail: "CRUD example with Swagger docs" },
+  { id: "empty", name: "Empty folder", detail: "Start from nothing" },
+];
+
+function NewProjectDialog({ onChoose, onClose }: { onChoose: (template: ProjectTemplate) => void; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialogRef.current?.showModal(), []);
+
+  return (
+    <dialog ref={dialogRef} className="new-project" onClose={onClose} aria-labelledby="new-project-title">
+      <h2 id="new-project-title">New project</h2>
+      <p>Pick a template, then choose a name and location.</p>
+      {TEMPLATES.map((template) => (
+        <button key={template.id} className="template-option" onClick={() => onChoose(template.id)}>
+          <strong>{template.name}</strong>
+          <span>{template.detail}</span>
+        </button>
+      ))}
+      <button className="dialog-cancel" onClick={onClose}>Cancel</button>
+    </dialog>
+  );
+}
+
 export function App() {
   const { tree, loading: treeLoading, error: treeError, truncated: treeTruncated, refresh } = useWorkspace();
-  const { events, streamError, streamClosed, sessionId, pendingApproval, setResult, watch } = useAgentEvents();
+  const { events, sessionId, pendingApproval, setResult, watch } = useAgentEvents();
   const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string; result?: AgentResult }[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthError, setHealthError] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [chatBusy, setChatBusy] = useState(false);
@@ -367,14 +407,20 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [gitStatus, setGitStatus] = useState<string | null>(null);
   const [gitStatusLoading, setGitStatusLoading] = useState(false);
-  const [workspace, setWorkspace] = useState<string>("");
+  // Null while no folder is open.
+  const [workspace, setWorkspace] = useState<string | null>(null);
   const [runner, setRunner] = useState<RunnerStatus | null>(null);
   const [runnerBusy, setRunnerBusy] = useState<string | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [choosingTemplate, setChoosingTemplate] = useState(false);
+  const [lastFolder, setLastFolder] = useState<string | null>(null);
   const lastCompletion = useRef<number | null>(null);
 
   const activeFile = openFiles.find((file) => file.path === activePath) ?? null;
   const changedFiles = useMemo(() => events.filter((event) => event.type === "file.changed"), [events]);
+  // Nothing to edit yet: the next prompt describes a project to build.
+  const startsEmpty = !workspace || (!treeLoading && tree.length === 0);
+  const hasStaticPage = tree.some((node) => node.path === "index.html") && !tree.some((node) => node.path === "package.json");
   const visibleTree = useMemo(() => filterTree(tree, searchQuery), [tree, searchQuery]);
 
   useEffect(() => {
@@ -385,6 +431,12 @@ export function App() {
     if (!completedResult) return;
     setResult(completedResult);
     setMessages((current) => [...current, { role: "assistant", text: completedResult.summary, result: completedResult }]);
+    if (completedResult.entry) {
+      void refresh();
+      void openFile(completedResult.entry);
+      void offerToStart();
+      return;
+    }
     const changedPaths = completedResult.filesChanged.filter((file) => file.status === "modified").map((file) => file.path);
     if (changedPaths.length) {
       setDiff(completedResult.filesChanged.map((file) => file.diff).filter(Boolean).join("\n\n"));
@@ -405,18 +457,18 @@ export function App() {
   const agentFinished = events.some(
     (event) => event.type === "agent.completed" || event.type === "agent.failed"
   );
-  const agentRunning = Boolean(sessionId) && !agentFinished && !streamClosed;
-  const sessionLost = Boolean(sessionId) && streamClosed && !agentFinished;
+  const agentRunning = Boolean(sessionId) && !agentFinished;
   const lastActivity = [...events].reverse().find((event) => event.type !== "agent.started");
   const busy = chatBusy || agentRunning;
+  const hasUnsavedFiles = openFiles.some((file) => file.content !== file.savedContent);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [messages.length, pendingApproval?.actionId, agentRunning, sessionLost]);
+  }, [messages.length, pendingApproval?.actionId, agentRunning]);
 
   useEffect(() => {
     void api.getWorkspace()
-      .then((response) => setWorkspace(response.root))
+      .then((response) => { setWorkspace(response.root); setLastFolder(response.last); })
       .catch(() => undefined);
   }, []);
 
@@ -428,7 +480,7 @@ export function App() {
         const status = await api.projectStatus();
         if (!cancelled) setRunner(status);
       } catch {
-        // Backend not reachable; the health check already reports that.
+        // Only the status line is affected; the next poll retries.
       }
     };
     void poll();
@@ -452,7 +504,7 @@ export function App() {
     }
   };
 
-  const startProject = async () => {
+  const startProject = async (port: string) => {
     setRunnerBusy("start");
     setPanel("terminal");
     try {
@@ -464,8 +516,7 @@ export function App() {
         setChatError("No start, dev or start:dev script in package.json.");
         return;
       }
-      const port = window.prompt("Port for the project (blank = its default):", "3100") ?? "";
-      setRunner(await api.startProject(script, port.trim() || undefined));
+      setRunner(await api.startProject(script, port || undefined));
     } catch (reason) {
       setChatError(reason instanceof Error ? reason.message : "Could not start the project.");
     } finally {
@@ -481,30 +532,54 @@ export function App() {
     }
   };
 
+  /** A new project with packages needs two more steps before it runs. */
+  const offerToStart = async () => {
+    const { needsInstall } = await api.getWorkspace();
+    if (!needsInstall || !window.confirm("Your project is ready.\n\nInstall its packages (npm install) and start it?")) return;
+    if (await installDependencies()) await startProject("");
+  };
+
+  const openPreview = async (url?: string) => {
+    try {
+      await api.openPreview(url);
+    } catch (reason) {
+      setChatError(reason instanceof Error ? reason.message : "Could not open the preview.");
+    }
+  };
+
+  const showWorkspace = (root: string | null) => {
+    setWorkspace(root);
+    setOpenFiles([]);
+    setActivePath(null);
+    setDiff("");
+    setGitStatus(null);
+  };
+
   /** Switch the whole IDE (explorer, editor, agent) to another folder. */
   const switchWorkspace = async (
-    folder: string,
-    options: { create?: boolean; asChild?: boolean; template?: "empty" | "node-ts" | "nestjs" } = {}
+    choose: () => Promise<WorkspaceResponse | null>,
+    options: { installWithoutAsking?: boolean } = {}
   ) => {
-    if (!folder.trim() || workspaceBusy) return;
+    if (workspaceBusy) return;
+    if (busy) {
+      // The agent works in the open folder and must not be moved mid-run.
+      setChatError("Wait for the agent to finish before switching folders.");
+      return;
+    }
+    if (hasUnsavedFiles && !window.confirm("You have unsaved changes. Switch folders and lose them?")) return;
     setWorkspaceBusy(true);
     setChatError(null);
     try {
-      const response = options.asChild
-        ? await api.createWorkspaceFolder(folder.trim(), true, options.template ?? "empty")
-        : await api.openWorkspace(folder.trim(), options.create === true);
-      setWorkspace(response.root);
-      setOpenFiles([]);
-      setActivePath(null);
-      setDiff("");
+      const response = await choose();
+      if (!response) return;
+      showWorkspace(response.root);
       setMessages([]);
-      setGitStatus(null);
       await refresh();
-      if (response.needsInstall) {
-        const auto = options.asChild && options.template !== "empty";
-        if (auto || window.confirm("This project's dependencies are not installed.\n\nRun npm install now?")) {
-          await installDependencies();
-        }
+      if (
+        response.needsInstall &&
+        (options.installWithoutAsking || window.confirm("This project's dependencies are not installed.\n\nRun npm install now?"))
+      ) {
+        await installDependencies();
       }
     } catch (reason) {
       setChatError(reason instanceof Error ? reason.message : "Could not open that folder.");
@@ -513,24 +588,11 @@ export function App() {
     }
   };
 
-  const promptOpenFolder = () => {
-    const folder = window.prompt("Folder to open (absolute path or ~/…):", workspace);
-    if (folder) void switchWorkspace(folder, { create: false });
-  };
+  const openFolder = () => void switchWorkspace(api.openFolder);
 
-  const promptNewProject = () => {
-    const name = window.prompt(
-      "New project folder (relative to the current folder, or a path like ~/my-app):",
-      "~/my-app"
-    );
-    if (!name) return;
-    const choice = window.prompt(
-      "Template?\n1 = empty folder\n2 = TypeScript starter\n3 = NestJS + Swagger CRUD API",
-      "2"
-    );
-    if (choice === null) return;
-    const template = choice.trim() === "3" ? "nestjs" : choice.trim() === "1" ? "empty" : "node-ts";
-    void switchWorkspace(name, { asChild: true, template });
+  const createProject = (template: ProjectTemplate) => {
+    setChoosingTemplate(false);
+    void switchWorkspace(() => api.createProject(template), { installWithoutAsking: true });
   };
 
   useEffect(() => {
@@ -538,9 +600,9 @@ export function App() {
     const check = async () => {
       try {
         const response = await api.health();
-        if (!cancelled) { setHealth(response); setHealthError(false); }
+        if (!cancelled) setHealth(response);
       } catch {
-        if (!cancelled) setHealthError(true);
+        // Keep the last known state; the next check retries.
       }
     };
     void check();
@@ -631,8 +693,27 @@ export function App() {
     return () => window.removeEventListener("keydown", handler);
   });
 
+  useEffect(() => window.ide.onMenu((command) => {
+    if (command === "open-folder") openFolder();
+    if (command === "new-project") setChoosingTemplate(true);
+    if (command === "close-tab") {
+      if (activePath) closeFile(activePath);
+      else window.close();
+    }
+  }));
+
+  // The main process turns this into a "discard changes?" dialog.
+  useEffect(() => {
+    if (!hasUnsavedFiles) return;
+    const block = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", block);
+    return () => window.removeEventListener("beforeunload", block);
+  }, [hasUnsavedFiles]);
+
   const submitPrompt = async (prompt: string) => {
-    if (!prompt || busy) return;
+    if (!prompt || busy || workspaceBusy) return;
+    const newProject = !workspace || (!startsEmpty && wantsSeparateProject(prompt));
+    if (newProject && hasUnsavedFiles && !window.confirm("You have unsaved changes. Start a new project and lose them?")) return;
     setChatInput("");
     setChatError(null);
     setChatBusy(true);
@@ -644,12 +725,20 @@ export function App() {
       const context = lastUser
         ? `User: ${lastUser.text.slice(0, 300)}${lastAssistant ? `\nAssistant: ${lastAssistant.text.slice(0, 400)}` : ""}`
         : undefined;
-      const session = await api.startAgent(context ? { prompt, context } : { prompt });
-      watch(session.sessionId);
+      if (newProject) {
+        const started = await api.startNewProject(prompt);
+        showWorkspace(started.workspace.root);
+        watch(started.sessionId);
+      } else {
+        watch((await api.startAgent(prompt, context)).sessionId);
+      }
       setPanel("output");
       await refresh();
     } catch (reason) {
       setChatError(reason instanceof Error ? reason.message : "Agent request failed.");
+      // It never started: give the prompt back so it can be sent again.
+      setMessages((current) => current.slice(0, -1));
+      setChatInput(prompt);
     } finally {
       setChatBusy(false);
     }
@@ -711,25 +800,26 @@ export function App() {
     <div className="ide-shell">
       <header className="topbar">
         <div className="brand-mark"><span className="brand-glyph">⌁</span><span>LOCAL AI IDE</span><span className="brand-badge">LOCAL</span></div>
-        <div className="workspace-title" title={workspace}><span className="online-dot" /> {workspace.replace(/^\/Users\/[^/]+/, "~") || "workspace"} <span className="slash">/</span> {activePath ?? "No file selected"}</div>
-        <div className="top-actions"><button className="icon-button" title="Refresh files" onClick={() => void refresh()}>↻</button><span className={`health-status ${healthError ? "is-down" : health && (!health.ollama || !health.modelInstalled) ? "is-warn" : "is-up"}`}>{healthError ? "Backend offline" : !health ? "Checking..." : !health.ollama ? "Ollama offline" : !health.modelInstalled ? `${health.model} not installed` : `Ollama ready · ${health.model}`}</span></div>
+        <div className="workspace-title" title={workspace ?? undefined}><span className="online-dot" /> {workspace?.replace(/^\/Users\/[^/]+/, "~") ?? "No folder open"} <span className="slash">/</span> {activePath ?? "No file selected"}</div>
+        <div className="top-actions">{hasStaticPage && <button className="preview-button" onClick={() => void openPreview()} title="Open index.html in your browser">▶ Preview</button>}<button className="icon-button" title="Refresh files" onClick={() => void refresh()}>↻</button><span className={`health-status ${health && (!health.ollama || !health.modelInstalled) ? "is-warn" : "is-up"}`}>{!health ? "Checking..." : !health.ollama ? "Ollama offline" : !health.modelInstalled ? `${health.model} not installed` : `Ollama ready · ${health.model}`}</span></div>
       </header>
 
       <main className="main-grid">
         <aside className="activity-rail"><button className={`rail-button ${sidebarView === "explorer" ? "active" : ""}`} title="Explorer" onClick={() => void openSidebar("explorer")}><RailIcon name="explorer" /></button><button className={`rail-button ${sidebarView === "search" ? "active" : ""}`} title="Search files" onClick={() => void openSidebar("search")}><RailIcon name="search" /></button><button className={`rail-button ${sidebarView === "source" ? "active" : ""}`} title="Source control" onClick={() => void openSidebar("source")}><RailIcon name="source" /></button><div className="rail-spacer" /><button className={`rail-button ${sidebarView === "settings" ? "active" : ""}`} title="Settings" onClick={() => void openSidebar("settings")}><RailIcon name="settings" /></button></aside>
 
         <aside className="explorer-panel panel">
-          <div className="panel-heading"><span>{sidebarView === "explorer" ? "EXPLORER" : sidebarView === "search" ? "SEARCH" : sidebarView === "source" ? "SOURCE CONTROL" : "SETTINGS"}</span>{sidebarView === "explorer" && <span className="explorer-actions"><button className="ghost-button" onClick={promptOpenFolder} disabled={workspaceBusy} title="Open another folder">⌂</button><button className="ghost-button" onClick={promptNewProject} disabled={workspaceBusy} title="New project folder here">＋</button><button className="ghost-button" onClick={() => void refresh()} title="Refresh explorer">↻</button></span>}</div>
-          {sidebarView === "explorer" && <><div className="workspace-label" title={workspace}><span>▾</span> {(workspace.split("/").at(-1) || workspace || "WORKSPACE").toUpperCase()}</div><div className="tree-scroll">
+          <div className="panel-heading"><span>{sidebarView === "explorer" ? "EXPLORER" : sidebarView === "search" ? "SEARCH" : sidebarView === "source" ? "SOURCE CONTROL" : "SETTINGS"}</span>{sidebarView === "explorer" && <span className="explorer-actions"><button className="ghost-button" onClick={openFolder} disabled={workspaceBusy} title="Open folder (⌘O)">⌂</button><button className="ghost-button" onClick={() => setChoosingTemplate(true)} disabled={workspaceBusy} title="New project (⌘N)">＋</button><button className="ghost-button" onClick={() => void refresh()} title="Refresh explorer">↻</button></span>}</div>
+          {sidebarView === "explorer" && <>{workspace && <div className="workspace-label" title={workspace}><span>▾</span> {(workspace.split("/").at(-1) || workspace).toUpperCase()}</div>}<div className="tree-scroll">
             {treeTruncated && <div className="tree-note">Large folder: showing the first files only. Open a project folder for full results.</div>}
             {treeLoading && <div className="panel-message">Loading workspace...</div>}
             {treeError && <div className="error-message">{treeError}</div>}
-            {!treeLoading && !treeError && tree.length === 0 && <div className="panel-message">No files in workspace.</div>}
+            {!workspace && <div className="no-workspace"><p>Describe a project in the chat to start a new one, or continue with an existing folder.</p>{lastFolder && <button className="sidebar-action" onClick={() => void switchWorkspace(api.reopenFolder)} disabled={workspaceBusy} title={lastFolder}>Reopen {lastFolder.split("/").at(-1)}</button>}<button className="sidebar-action" onClick={openFolder} disabled={workspaceBusy}>Open folder</button><button className="sidebar-action" onClick={() => setChoosingTemplate(true)} disabled={workspaceBusy}>New project</button></div>}
+            {workspace && !treeLoading && !treeError && tree.length === 0 && <div className="panel-message">No files in workspace.</div>}
             {tree.map((node) => <ExplorerNode key={node.path} node={node} depth={0} onOpen={(path) => void openFile(path)} />)}
           </div></>}
           {sidebarView === "search" && <div className="sidebar-tool"><input ref={searchInputRef} autoFocus value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search file paths..." aria-label="Search file paths" /><div className="search-results">{visibleTree.length === 0 ? <div className="panel-message">No matching files.</div> : visibleTree.map((node) => <ExplorerNode key={node.path} node={node} depth={0} onOpen={(path) => void openFile(path)} />)}</div></div>}
           {sidebarView === "source" && <div className="sidebar-tool">{gitStatusLoading ? <div className="panel-message">Loading Git status...</div> : <pre className="sidebar-status">{gitStatus ?? "Git status is unavailable."}</pre>}<button className="sidebar-action" onClick={() => void refreshGitStatus()}>Refresh status</button></div>}
-          {sidebarView === "settings" && <div className="sidebar-tool settings-view"><div className="setting-row"><span>Model</span><strong>{health?.model ?? "qwen2.5-coder:3b"}</strong></div><div className="setting-row"><span>Inference</span><strong>{health?.ollama ? "Ollama · running" : "Ollama · offline"}</strong></div><div className="setting-row"><span>Backend</span><strong>{api.baseUrl}</strong></div><div className="setting-row"><span>Safety</span><strong>Approval gated</strong></div></div>}
+          {sidebarView === "settings" && <div className="sidebar-tool settings-view"><div className="setting-row"><span>Model</span><strong>{health?.model ?? "qwen2.5-coder:3b"}</strong></div><div className="setting-row"><span>Inference</span><strong>{health?.ollama ? "Ollama · running" : "Ollama · offline"}</strong></div><div className="setting-row"><span>Safety</span><strong>Approval gated</strong></div></div>}
         </aside>
 
         <section className="editor-panel">
@@ -749,21 +839,23 @@ export function App() {
         <aside className="chat-panel panel">
           <div className="chat-header"><div><div className="eyebrow">LOCAL AGENT</div><h2>Pair with Qwen</h2></div><span className="model-pill">{health?.model?.split(":")[1]?.toUpperCase() ?? "3B"}</span></div>
           <div className="chat-messages">
-            {messages.length === 0 && <div className="chat-intro"><div className="agent-orbit">✦</div><h3>What are we building?</h3><p>Ask the local agent to explore, explain, or change your project.</p><div className="prompt-chips"><button disabled={busy} onClick={() => void submitPrompt(activePath ? `Explain ${activePath}` : "Explain the current project structure")}>Explain this file</button><button disabled={busy} onClick={() => void submitPrompt(activePath ? `Find a bug in ${activePath}` : "Find a bug in the current project")}>Find a bug</button></div></div>}
+            {messages.length === 0 && (startsEmpty
+              ? <div className="chat-intro"><div className="agent-orbit">✦</div><h3>What are we building?</h3><p>Describe an app, a website or a game. I'll build it in {workspace ? "this folder" : "a new folder"}, which usually takes one to three minutes.</p><div className="prompt-chips">{["Make a todo app", "Make a snake game", "Make a calculator"].map((idea) => <button key={idea} disabled={busy} onClick={() => void submitPrompt(idea)}>{idea}</button>)}</div></div>
+              : <div className="chat-intro"><div className="agent-orbit">✦</div><h3>What are we building?</h3><p>Ask the local agent to explore, explain, or change your project.</p><div className="prompt-chips"><button disabled={busy} onClick={() => void submitPrompt(activePath ? `Explain ${activePath}` : "Explain the current project structure")}>Explain this file</button><button disabled={busy} onClick={() => void submitPrompt(activePath ? `Find a bug in ${activePath}` : "Find a bug in the current project")}>Find a bug</button></div></div>)}
             {messages.map((message, index) => <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}><div className="message-role">{message.role === "user" ? "YOU" : "QWEN"}</div><div className="message-text"><MessageText text={message.text} /></div>{message.result && <ResultCard result={message.result} onOpen={(path) => void openFile(path)} />}</div>)}
             {pendingApproval && sessionId && <ApprovalCard approval={pendingApproval} sessionId={sessionId} onDecision={decideApproval} busy={approvalBusy} />}
             {busy && !pendingApproval && <div className="thinking"><span /> <span /> <span /> {lastActivity ? eventLabel(lastActivity) : "Starting the local agent"}…</div>}
-            {sessionLost && <div className="chat-message assistant session-lost"><div className="message-role">QWEN</div><div className="message-text">{streamError ?? "Agent session lost."}</div></div>}
             <div ref={chatEndRef} />
           </div>
-          <div className="chat-bottom"><div className="chat-context">{activePath ? <><span>⌁</span> {activePath}</> : "No file context selected"}</div>{chatError && <div className="error-message compact">{chatError}</div>}<div className="prompt-label">PROMPT</div><div className="chat-composer"><textarea value={chatInput} onChange={(event) => setChatInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendChat(); } }} placeholder={busy ? "The agent is working…" : "Ask the local agent..."} aria-label="Agent prompt" rows={3} /><button className="send-button" onClick={() => void sendChat()} disabled={busy || !chatInput.trim()} title="Send prompt">↑</button></div><div className="composer-hint">Enter to send · Shift + Enter for new line</div></div>
+          <div className="chat-bottom"><div className="chat-context">{activePath ? <><span>⌁</span> {activePath}</> : "No file context selected"}</div>{chatError && <div className="error-message compact">{chatError}</div>}<div className="prompt-label">PROMPT</div><div className="chat-composer"><textarea value={chatInput} onChange={(event) => setChatInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendChat(); } }} placeholder={busy ? "The agent is working…" : startsEmpty ? "Describe what to build…" : "Ask the local agent..."} aria-label="Agent prompt" rows={3} /><button className="send-button" onClick={() => void sendChat()} disabled={busy || !chatInput.trim()} title="Send prompt">↑</button></div><div className="composer-hint">Enter to send · Shift + Enter for new line</div></div>
         </aside>
       </main>
 
       <section className="bottom-panel panel">
-        <div className="bottom-tabs"><button className={panel === "output" ? "active" : ""} onClick={() => setPanel("output")}>OUTPUT <span>{events.length || ""}</span></button><button className={panel === "problems" ? "active" : ""} onClick={() => setPanel("problems")}>PROBLEMS {events.some((event) => event.type === "diagnostics.completed" && (event.data as DiagnosticsEventData | undefined)?.errorCount) && <span>!</span>}</button><button className={panel === "terminal" ? "active" : ""} onClick={() => setPanel("terminal")}>TERMINAL</button><button className={panel === "diff" ? "active" : ""} onClick={() => void loadDiff()}>DIFF {changedFiles.length > 0 && <span>{changedFiles.length}</span>}</button><div className="bottom-spacer" /><span className={`connection-label ${streamError ? "is-down" : ""}`}>{streamError ? "Event stream reconnecting…" : agentRunning ? "Agent running" : "Idle"}</span></div>
-        <div className="bottom-content">{panel === "output" && <ActivityTimeline events={events} />}{panel === "problems" && <ProblemsPanel events={events} />}{panel === "terminal" && <TerminalOutput events={events} runner={runner} busy={runnerBusy} onInstall={() => void installDependencies()} onStart={() => void startProject()} onStop={() => void stopProject()} />}{panel === "diff" && <DiffViewer diff={diff} />}</div>
+        <div className="bottom-tabs"><button className={panel === "output" ? "active" : ""} onClick={() => setPanel("output")}>OUTPUT <span>{events.length || ""}</span></button><button className={panel === "problems" ? "active" : ""} onClick={() => setPanel("problems")}>PROBLEMS {events.some((event) => event.type === "diagnostics.completed" && (event.data as DiagnosticsEventData | undefined)?.errorCount) && <span>!</span>}</button><button className={panel === "terminal" ? "active" : ""} onClick={() => setPanel("terminal")}>TERMINAL</button><button className={panel === "diff" ? "active" : ""} onClick={() => void loadDiff()}>DIFF {changedFiles.length > 0 && <span>{changedFiles.length}</span>}</button><div className="bottom-spacer" /><span className="connection-label">{agentRunning ? "Agent running" : "Idle"}</span></div>
+        <div className="bottom-content">{panel === "output" && <ActivityTimeline events={events} />}{panel === "problems" && <ProblemsPanel events={events} />}{panel === "terminal" && <TerminalOutput events={events} runner={runner} busy={runnerBusy} onInstall={() => void installDependencies()} onStart={(port) => void startProject(port)} onStop={() => void stopProject()} onOpen={(url) => void openPreview(url)} />}{panel === "diff" && <DiffViewer diff={diff} />}</div>
       </section>
+      {choosingTemplate && <NewProjectDialog onChoose={createProject} onClose={() => setChoosingTemplate(false)} />}
     </div>
   );
 }

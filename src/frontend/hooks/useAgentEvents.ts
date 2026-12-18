@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { subscribeToAgentEvents } from "../../api/events.js";
-import { api } from "../../api/client.js";
+import { subscribeToAgentEvents } from "../../api/client.js";
 import type { AgentEvent, AgentResult, ApprovalPayload } from "../../api/types.js";
 
 export function useAgentEvents() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [result, setResult] = useState<AgentResult | null>(null);
-  const [streamError, setStreamError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [streamClosed, setStreamClosed] = useState(false);
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
 
@@ -17,30 +14,15 @@ export function useAgentEvents() {
   }, []);
 
   const watch = (sessionId: string) => {
-    // Only one live stream at a time; stale streams would duplicate events.
+    // Only one live session at a time; stale ones would duplicate events.
     unsubscribeRef.current?.();
     setEvents([]);
     setResult(null);
-    setStreamError(null);
-    setStreamClosed(false);
     setSessionId(sessionId);
-
-    let finished = false;
-    const unsubscribe = subscribeToAgentEvents(
-      api.baseUrl,
+    unsubscribeRef.current = subscribeToAgentEvents(
       sessionId,
-      (event) => {
-        if (event.type === "agent.completed" || event.type === "agent.failed") finished = true;
-        setEvents((current) => [...current, event]);
-      },
-      (error) => setStreamError(error.message),
-      () => {
-        setStreamClosed(true);
-        if (finished) setStreamError(null);
-      }
+      (event) => setEvents((current) => [...current, event])
     );
-    unsubscribeRef.current = unsubscribe;
-    return unsubscribe;
   };
 
   const pendingApproval = [...events]
@@ -57,8 +39,6 @@ export function useAgentEvents() {
   return {
     events,
     result,
-    streamError,
-    streamClosed,
     sessionId,
     pendingApproval: approvalPayload && !approvalResolved ? approvalPayload : null,
     setResult,
@@ -84,11 +64,15 @@ export function eventLabel(event: AgentEvent): string {
     return event.status === "passed" ? "Diagnostics passed" : "Diagnostics found issues";
   }
   if (event.type === "intent.classified") return `Intent classified: ${event.status ?? "unknown"}`;
-  if (event.type === "correction.started") return "Correction cycle started";
+  if (event.type === "correction.started") return event.path ? `Fixing ${event.path}` : "Correction cycle started";
   if (event.type === "correction.completed") return "Correction cycle completed";
   if (event.type === "approval.required") return "Approval required";
   if (event.type === "approval.approved") return "Approval granted";
   if (event.type === "approval.rejected") return `Approval ${event.status ?? "rejected"}`;
+  if (event.tool === "write_file" && event.type === "tool.started") {
+    return `Writing ${(event.data as { path?: string } | undefined)?.path ?? "file"}`;
+  }
+  if (event.tool === "write_file" && event.status === "completed" && event.path) return `Wrote ${event.path}`;
   if (event.type === "tool.started") return `${event.tool ?? "Tool"} running`;
   if (
     event.type === "tool.completed" &&
@@ -122,7 +106,7 @@ export function eventTone(event: AgentEvent): EventTone {
 /** Short argument summary for tool events (path, query, command...). */
 export function eventDetail(event: AgentEvent): string {
   const data = event.data;
-  if (event.type === "tool.started" && data && typeof data === "object") {
+  if (event.type === "tool.started" && event.tool !== "write_file" && data && typeof data === "object") {
     const args = data as Record<string, unknown>;
     const value = args.path ?? args.query ?? args.command ?? args.name;
     return typeof value === "string" ? value : "";
@@ -166,4 +150,5 @@ export const STOP_REASON_LABELS: Record<string, string> = {
   REQUEST_NOT_SATISFIED: "The change does not match what you asked for",
   COMPLETED_BY_RUNTIME: "Checks passed, but the model never confirmed it was finished; review the diff",
   AGENT_ERROR: "Internal agent error",
+  BUILD_INCOMPLETE: "Some files still have problems",
 };

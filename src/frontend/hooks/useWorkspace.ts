@@ -64,7 +64,7 @@ export function useWorkspace() {
     try {
       const response = await api.listFiles();
       setTree(buildTree(response.files));
-      setTruncated(response.truncated === true);
+      setTruncated(response.truncated);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to load files.");
     } finally {

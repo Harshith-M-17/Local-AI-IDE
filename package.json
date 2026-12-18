@@ -1,42 +1,89 @@
 {
   "name": "local-ai-ide",
-  "version": "0.1.0",
+  "productName": "Local AI IDE",
+  "version": "1.0.0",
   "description": "A local-first code editor with an AI coding agent that runs on your own machine through Ollama.",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.js",
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
-    "start": "npm run build && npm run backend",
-    "dev": "vite",
-    "build": "vite build",
-    "backend": "tsx src/backend/index.ts",
+    "start": "npm run build && electron .",
+    "dev": "npm run build:main && node scripts/dev.mjs",
+    "build": "vite build && npm run build:main",
+    "build:main": "esbuild --bundle --platform=node --packages=external --format=esm --outfile=dist-electron/main.js src/electron/main.ts && esbuild --bundle --platform=node --external:electron --format=cjs --outfile=dist-electron/preload.cjs src/electron/preload.ts",
+    "package": "npm run build && electron-builder --mac",
     "agent": "tsx src/index.ts",
     "check": "npm run agent:check && npm run frontend:check",
     "agent:check": "tsc --noEmit",
     "frontend:check": "tsc --noEmit -p tsconfig.frontend.json",
-    "test": "npm run test:intelligence && npm run test:diagnostics && npm run test:reliability && npm run test:agent && npm run test:server",
+    "test": "npm run test:intelligence && npm run test:diagnostics && npm run test:reliability && npm run test:agent && npm run test:builder",
     "test:intelligence": "tsx src/tools/code-intelligence.test.ts",
     "test:diagnostics": "tsx src/tools/diagnostics.test.ts",
     "test:reliability": "tsx src/ai/agent-reliability.test.ts",
     "test:agent": "OLLAMA_URL=http://127.0.0.1:9 tsx src/ai/agent-acceptance.test.ts",
-    "test:server": "tsx src/backend/server.test.ts"
+    "test:builder": "tsx src/ai/project-builder.test.ts"
   },
   "dependencies": {
+    "tree-sitter": "^0.21.1",
+    "tree-sitter-javascript": "^0.23.1",
+    "tree-sitter-typescript": "^0.23.2",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@monaco-editor/react": "^4.7.0",
     "@types/node": "^26.6.2",
     "@types/react": "^19.1.13",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^5.0.4",
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "monaco-editor": "^0.52.2",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "tree-sitter": "^0.21.1",
-    "tree-sitter-javascript": "^0.23.1",
-    "tree-sitter-typescript": "^0.23.2",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
     "vite": "^7.1.7"
+  },
+  "build": {
+    "appId": "com.local-ai-ide.app",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist",
+      "dist-electron",
+      "!node_modules/**/*.{c,cc,h,map}",
+      "!node_modules/**/prebuilds/!(darwin-arm64)/**",
+      "!node_modules/typescript/lib/{cs,de,es,fr,it,ja,ko,pl,pt-br,ru,tr,zh-cn,zh-tw}/**",
+      {
+        "from": "node_modules/typescript/lib",
+        "to": "node_modules/typescript/lib",
+        "filter": [
+          "lib.*.d.ts"
+        ]
+      }
+    ],
+    "electronLanguages": [
+      "en"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    }
   }
 }

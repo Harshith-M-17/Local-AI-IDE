@@ -5,12 +5,6 @@ export type FileResponse = {
   content: string;
 };
 
-export type AgentRequest = {
-  prompt: string;
-  /** Previous exchange as "User: ..." / "Assistant: ..." lines. */
-  context?: string;
-};
-
 export type AgentFileChange = {
   path: string;
   status: "modified" | "unchanged";
@@ -27,11 +21,31 @@ export type AgentResult = {
   errors: string[];
   intent?: "READ_ONLY" | "MODIFY" | "UNKNOWN";
   stopReason?: string;
+  /** Main file of a newly built project. */
+  entry?: string;
 };
 
 export type WorkspaceResponse = {
-  root: string;
-  needsInstall?: boolean;
+  /** Null when no folder is open. */
+  root: string | null;
+  needsInstall: boolean;
+  /** The folder that was open last time. */
+  last: string | null;
+};
+
+export type ProjectTemplate = "empty" | "node-ts" | "react" | "nestjs";
+
+export type MenuCommand = "new-project" | "open-folder" | "close-tab";
+
+export type IpcResult =
+  | { ok: true; value: unknown }
+  | { ok: false; error: string };
+
+/** All the page can reach outside its sandbox. */
+export type IdeBridge = {
+  call(method: string, args: unknown[]): Promise<IpcResult>;
+  onAgentEvent(listener: (event: AgentEvent) => void): () => void;
+  onMenu(listener: (command: MenuCommand) => void): () => void;
 };
 
 export type RunnerStatus = {
@@ -44,8 +58,6 @@ export type RunnerStatus = {
 };
 
 export type HealthResponse = {
-  backend: boolean;
-  root?: string;
   ollama: boolean;
   model: string;
   modelInstalled: boolean;

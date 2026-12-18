@@ -1,169 +1,88 @@
 import type {
-  AgentRequest,
-  AgentResult,
+  AgentEvent,
+  ApprovalDecision,
+  ApprovalResponse,
   DiffResponse,
   FileEntry,
   FileResponse,
-  OperationResponse,
-  ApprovalDecision,
-  ApprovalResponse,
   HealthResponse,
+  IdeBridge,
+  OperationResponse,
+  ProjectTemplate,
   RunnerStatus,
   WorkspaceResponse,
 } from "./types.js";
 
-// In production the backend serves this page, so the API is on the same origin.
-const API_BASE =
-  import.meta.env.VITE_API_URL ??
-  (import.meta.env.PROD ? window.location.origin : "http://127.0.0.1:3000");
-
-async function request<T>(
-  path: string,
-  init?: RequestInit
-): Promise<T> {
-  const headers = new Headers(init?.headers);
-
-  if (init?.body) {
-    headers.set("Content-Type", "application/json");
+declare global {
+  interface Window {
+    /** Exposed by src/electron/preload.ts. */
+    ide: IdeBridge;
   }
-
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
-
-  const body = (await response.json()) as T & {
-    error?: string;
-  };
-
-  if (!response.ok) {
-    throw new Error(
-      body.error ?? `Request failed with ${response.status}.`
-    );
-  }
-
-  return body;
 }
 
+async function call<T>(method: string, ...args: unknown[]): Promise<T> {
+  const result = await window.ide.call(method, args);
+
+  if (!result.ok) {
+    throw new Error(result.error);
+  }
+
+  return result.value as T;
+}
+
+/** Calls into the main process. The handlers are in src/electron/ipc.ts. */
 export const api = {
-  baseUrl: API_BASE,
+  health: () => call<HealthResponse>("health"),
 
-  health(): Promise<HealthResponse> {
-    return request("/api/health");
-  },
+  getWorkspace: () => call<WorkspaceResponse>("getWorkspace"),
 
-  getWorkspace(): Promise<WorkspaceResponse> {
-    return request("/api/workspace");
-  },
+  /** Null when the system dialog is cancelled; the same for createProject. */
+  openFolder: () => call<WorkspaceResponse | null>("openFolder"),
+  reopenFolder: () => call<WorkspaceResponse>("reopenFolder"),
+  createProject: (template: ProjectTemplate) =>
+    call<WorkspaceResponse | null>("createProject", template),
 
-  openWorkspace(
-    path: string,
-    create = false
-  ): Promise<WorkspaceResponse> {
-    return request("/api/workspace", {
-      method: "POST",
-      body: JSON.stringify({ path, create }),
-    });
-  },
+  listFiles: () =>
+    call<{ files: FileEntry[]; truncated: boolean }>("listFiles"),
+  readFile: (path: string) => call<FileResponse>("readFile", path),
+  editFile: (path: string, oldText: string, newText: string) =>
+    call<OperationResponse>("editFile", path, oldText, newText),
 
-  createWorkspaceFolder(
-    name: string,
-    open = true,
-    template: "empty" | "node-ts" | "nestjs" = "empty"
-  ): Promise<{ created: string; root: string; files: string[]; needsInstall?: boolean }> {
-    return request("/api/workspace/folder", {
-      method: "POST",
-      body: JSON.stringify({ name, open, template }),
-    });
-  },
+  getDiff: () => call<DiffResponse>("getDiff"),
+  getGitStatus: () => call<OperationResponse>("getGitStatus"),
 
-  installDependencies(): Promise<{ success: boolean; output: string }> {
-    return request("/api/project/install", { method: "POST" });
-  },
-
-  startProject(
-    script: string,
-    port?: string
-  ): Promise<RunnerStatus> {
-    return request("/api/project/start", {
-      method: "POST",
-      body: JSON.stringify({ script, ...(port ? { port } : {}) }),
-    });
-  },
-
-  stopProject(): Promise<RunnerStatus> {
-    return request("/api/project/stop", { method: "POST" });
-  },
-
-  projectStatus(): Promise<RunnerStatus> {
-    return request("/api/project/status");
-  },
-
-  listFiles(): Promise<{ files: FileEntry[]; truncated?: boolean }> {
-    return request("/api/files");
-  },
-
-  readFile(path: string): Promise<FileResponse> {
-    return request(
-      `/api/file?path=${encodeURIComponent(path)}`
-    );
-  },
-
-  createFile(
-    path: string,
-    content: string
-  ): Promise<OperationResponse> {
-    return request("/api/file", {
-      method: "POST",
-      body: JSON.stringify({ path, content }),
-    });
-  },
-
-  editFile(
-    path: string,
-    oldText: string,
-    newText: string
-  ): Promise<OperationResponse> {
-    return request("/api/edit", {
-      method: "POST",
-      body: JSON.stringify({ path, oldText, newText }),
-    });
-  },
-
-  runAgent(
-    body: AgentRequest
-  ): Promise<AgentResult> {
-    return request("/api/agent", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  },
-
-  startAgent(
-    body: AgentRequest
-  ): Promise<{ sessionId: string; status: "started" }> {
-    return request("/api/agent?stream=true", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-  },
-
-  decideApproval(
+  /** `context` is the previous exchange, as "User: ..." / "Assistant: ..." lines. */
+  startAgent: (prompt: string, context?: string) =>
+    call<{ sessionId: string }>("startAgent", prompt, context),
+  /** Builds the described project in a new folder and opens it. */
+  startNewProject: (prompt: string) =>
+    call<{ sessionId: string; workspace: WorkspaceResponse }>("startNewProject", prompt),
+  /** Without a URL, opens the project's index.html. */
+  openPreview: (url?: string) =>
+    url === undefined ? call<void>("openPreview") : call<void>("openPreview", url),
+  decideApproval: (
     sessionId: string,
     actionId: string,
     decision: ApprovalDecision
-  ): Promise<ApprovalResponse> {
-    return request(`/api/agent/${encodeURIComponent(sessionId)}/approval`, {
-      method: "POST",
-      body: JSON.stringify({ actionId, decision }),
-    });
-  },
+  ) => call<ApprovalResponse>("decideApproval", sessionId, actionId, decision),
 
-  getDiff(): Promise<DiffResponse> {
-    return request("/api/diff");
-  },
-
-  getGitStatus(): Promise<OperationResponse> {
-    return request("/api/git/status");
-  },
+  installDependencies: () =>
+    call<{ success: boolean; output: string }>("installDependencies"),
+  startProject: (script: string, port?: string) =>
+    call<RunnerStatus>("startProject", script, port),
+  stopProject: () => call<RunnerStatus>("stopProject"),
+  projectStatus: () => call<RunnerStatus>("projectStatus"),
 };
+
+/** Delivers every event of a session, including those already emitted. */
+export function subscribeToAgentEvents(
+  sessionId: string,
+  onEvent: (event: AgentEvent) => void
+): () => void {
+  // Listen first, so nothing the main process replays is missed.
+  const stop = window.ide.onAgentEvent((event) => {
+    if (event.sessionId === sessionId) onEvent(event);
+  });
+  void call("watchSession", sessionId);
+  return stop;
+}

@@ -8,7 +8,7 @@ import TsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker"
 
 /*
  * Bundle the editor. By default @monaco-editor/react downloads it from a CDN,
- * which breaks offline use and runs remote code next to a privileged API.
+ * which breaks offline use and puts remote code in a window with file access.
  */
 self.MonacoEnvironment = {
   getWorker(_id, label) {

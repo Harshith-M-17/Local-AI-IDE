@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 :root { color-scheme: dark; font-family: 'DM Sans', sans-serif; color: #d6dae3; background: #0b0e12; font-synthesis: none; --bg:#0b0e12; --panel:#101419; --line:#252b35; --line-soft:#1b2028; --muted:#7f899a; --text:#d6dae3; --bright:#f1f3f7; --accent:#8fd4c0; --accent-dim:#294d49; --orange:#e4a66f; --danger:#e27c7c; }
 * { box-sizing: border-box; }
@@ -20,8 +19,6 @@ button, textarea { font: inherit; } button { color: inherit; }
 .health-status{padding:4px 8px;border:1px solid var(--line);border-radius:3px;font:10px 'JetBrains Mono',monospace;letter-spacing:.03em}
 .health-status.is-up{color:var(--accent);border-color:var(--accent-dim)}
 .health-status.is-warn{color:var(--orange);border-color:#5a4127}
-.health-status.is-down{color:var(--danger);border-color:#522d32}
-.connection-label.is-down{color:var(--orange)}
 .rail-button .icon{font-size:17px;color:var(--muted)}
 .rail-button.active .icon,.rail-button:hover .icon{color:var(--bright)}
 .message-text code{padding:1px 4px;border-radius:3px;background:#1d242c;color:var(--bright);font:11px 'JetBrains Mono',monospace}
@@ -74,7 +71,6 @@ button, textarea { font: inherit; } button { color: inherit; }
 .rail-svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .rail-button{display:grid;place-items:center}
 .rail-button:hover{color:var(--bright)}
-.session-lost{border-left-color:var(--orange)}
 
 /* Nothing may widen the shell: long diff/terminal lines wrap inside their panel. */
 html,body{overflow:hidden}
@@ -99,3 +95,22 @@ html,body{overflow:hidden}
 .runner-log{max-height:150px;overflow:auto;margin:0 0 12px;padding:8px 10px;border:1px solid var(--line-soft);border-radius:3px;background:#0b0f13;color:#9ca7b6;font:10px/1.5 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .tree-note{margin:6px 10px;padding:6px 8px;border:1px solid #5a4127;border-radius:3px;color:var(--orange);font-size:10px;line-height:1.45}
+
+/* The top bar doubles as the window's title bar, next to the traffic lights. */
+.topbar{padding-left:88px;-webkit-app-region:drag}
+.topbar button{-webkit-app-region:no-drag}
+.runner-bar .runner-port{width:96px;padding:4px 8px;border:1px solid var(--line);border-radius:3px;background:#0d1116;color:var(--text);font:10px 'JetBrains Mono',monospace}
+.no-workspace{display:grid;gap:8px;padding:12px}
+.no-workspace p{margin:0 0 4px;color:var(--muted);font-size:12px}
+.new-project{width:340px;padding:20px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
+.new-project::backdrop{background:rgba(5,7,10,.6)}
+.new-project h2{margin:0;color:var(--bright);font-size:16px}
+.new-project p{margin:6px 0 16px;color:var(--muted);font-size:12px}
+.template-option{display:grid;gap:3px;width:100%;margin-bottom:8px;padding:11px 12px;border:1px solid var(--line);border-radius:5px;background:#151a21;color:var(--text);text-align:left;cursor:pointer}
+.template-option:hover,.template-option:focus-visible{border-color:var(--accent);outline:0}
+.template-option strong{color:var(--bright);font-size:13px}
+.template-option span{color:var(--muted);font-size:11px}
+.dialog-cancel{display:block;margin:8px 0 0 auto;padding:6px 10px;border:0;background:none;color:var(--muted);font:500 12px "DM Sans",sans-serif;cursor:pointer}
+.dialog-cancel:hover{color:var(--bright)}
+.preview-button{padding:5px 11px;border:1px solid var(--accent-dim);border-radius:4px;background:var(--accent-dim);color:var(--bright);font:600 11px 'DM Sans',sans-serif;cursor:pointer}
+.preview-button:hover{border-color:var(--accent)}

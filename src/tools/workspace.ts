@@ -76,7 +76,7 @@ export async function createWorkspaceFolder(
   return target;
 }
 
-export type ProjectTemplate = "empty" | "node-ts" | "nestjs";
+export type ProjectTemplate = "empty" | "node-ts" | "react" | "nestjs";
 
 function starterFiles(
   name: string
@@ -113,6 +113,55 @@ function starterFiles(
   };
 }
 
+function reactFiles(
+  name: string
+): Record<string, string> {
+  return {
+    "package.json": `${JSON.stringify({
+      name,
+      version: "0.1.0",
+      private: true,
+      type: "module",
+      scripts: {
+        dev: "vite",
+        build: "vite build",
+        check: "tsc --noEmit",
+      },
+      dependencies: {
+        react: "^19.1.1",
+        "react-dom": "^19.1.1",
+      },
+      devDependencies: {
+        "@types/react": "^19.1.13",
+        "@types/react-dom": "^19.1.9",
+        "@vitejs/plugin-react": "^5.0.4",
+        typescript: "^5.9.3",
+        vite: "^7.1.7",
+      },
+    }, null, 2)}\n`,
+    "tsconfig.json": `${JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        lib: ["ES2022", "DOM", "DOM.Iterable"],
+        module: "ESNext",
+        moduleResolution: "Bundler",
+        jsx: "react-jsx",
+        types: ["vite/client"],
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+      },
+      include: ["src"],
+    }, null, 2)}\n`,
+    "vite.config.ts": `import react from "@vitejs/plugin-react";\nimport { defineConfig } from "vite";\n\nexport default defineConfig({ plugins: [react()] });\n`,
+    "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>${name}</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
+    "src/main.tsx": `import { StrictMode } from "react";\nimport { createRoot } from "react-dom/client";\nimport App from "./App";\n\ncreateRoot(document.getElementById("root")!).render(\n  <StrictMode>\n    <App />\n  </StrictMode>\n);\n`,
+    "src/App.tsx": `import "./App.css";\n\nfunction App() {\n  return <h1>${name}</h1>;\n}\n\nexport default App;\n`,
+    "src/App.css": `body {\n  margin: 2rem;\n  font-family: system-ui, sans-serif;\n}\n`,
+    ".gitignore": "node_modules\ndist\n",
+    "README.md": [`# ${name}`, "", "Created with Local AI IDE.", "", "- npm install", "- npm run dev", ""].join("\n"),
+  };
+}
 
 function nestFiles(
   name: string
@@ -390,9 +439,8 @@ export async function scaffoldProject(
   const existing = new Set(await readdir(target).catch(() => []));
   const created: string[] = [];
 
-  const template_files = template === "nestjs"
-    ? nestFiles(path.basename(target))
-    : starterFiles(path.basename(target));
+  const templates = { "node-ts": starterFiles, react: reactFiles, nestjs: nestFiles };
+  const template_files = templates[template](path.basename(target));
 
   for (const [file, content] of Object.entries(template_files)) {
     const top = file.split("/")[0]!;

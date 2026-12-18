@@ -42,19 +42,9 @@ export class ApplicationService {
     new Map<string, PendingApproval>();
 
   public constructor(
-    private readonly eventBus: EventBus
+    private readonly eventBus: EventBus,
+    private readonly checkPage?: (file: string) => Promise<string[]>
   ) {}
-
-  async runAgent(prompt: string, context?: string) {
-    const session =
-      this.eventBus.createSession();
-
-    return await this.executeAgent(
-      session,
-      prompt,
-      context
-    );
-  }
 
   async startAgent(prompt: string, context?: string): Promise<{
     sessionId: string;
@@ -95,6 +85,7 @@ export class ApplicationService {
           requestApproval: (request) =>
             this.waitForApproval(session, request),
           ...(context ? { conversation: context } : {}),
+          ...(this.checkPage ? { checkPage: this.checkPage } : {}),
         }
       );
 
@@ -259,40 +250,6 @@ export class ApplicationService {
     return {
       path: filePath,
       content: await readProjectFile(filePath),
-    };
-  }
-
-  async createFile(
-    filePath: string,
-    content: string
-  ): Promise<OperationResponse> {
-    const result = await executeTool({
-      name: "write_file",
-      arguments: {
-        path: filePath,
-        content,
-      },
-    });
-
-    if (result.startsWith("TOOL ERROR:")) {
-      return {
-        success: false,
-        error: result,
-      };
-    }
-
-    this.localDiffs.set(
-      filePath,
-      createLocalDiff({
-        path: filePath,
-        before: "",
-        after: content,
-      })
-    );
-
-    return {
-      success: true,
-      result,
     };
   }
 

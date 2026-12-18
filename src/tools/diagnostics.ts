@@ -364,6 +364,50 @@ export function findSyntaxErrors(
     .slice(0, 5);
 }
 
+// Undefined name (2304, 2552), use before declaration (2448), assignment to a
+// constant (2588). Each one throws at run time, whatever the types are.
+const CERTAIN_CRASHES = new Set([2304, 2552, 2448, 2588]);
+
+/**
+ * Mistakes in one file that are sure to crash it, found without the project's
+ * packages. Type errors are left out: they would mostly be missing packages.
+ */
+export function findCertainCrashes(
+  fileName: string,
+  content: string
+): string[] {
+  // Read JavaScript as TypeScript: in .js files "input.value = 1" silently
+  // declares "input" instead of reporting that it does not exist.
+  const file = path.join(path.sep, fileName.replace(/\.js$/, ".ts"));
+  const options: ts.CompilerOptions = {
+    noEmit: true,
+    noResolve: true,
+    types: [],
+    target: ts.ScriptTarget.ESNext,
+    jsx: ts.JsxEmit.Preserve,
+    lib: ["lib.esnext.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+  };
+  const host = ts.createCompilerHost(options);
+  const readSource = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, languageVersion) =>
+    name === file
+      ? ts.createSourceFile(name, content, languageVersion, true)
+      : readSource(name, languageVersion);
+
+  const program = ts.createProgram([file], options, host);
+  const source = program.getSourceFile(file);
+  if (!source) return [];
+
+  return [...new Set(
+    program.getSemanticDiagnostics(source)
+      .filter((item) => CERTAIN_CRASHES.has(item.code))
+      .map((item) => {
+        const { line } = source.getLineAndCharacterOfPosition(item.start ?? 0);
+        return `line ${line + 1}: ${ts.flattenDiagnosticMessageText(item.messageText, " ")}`;
+      })
+  )].slice(0, 5);
+}
+
 /** Exported names, so a full-file rewrite cannot silently drop code. */
 export function exportedNames(
   content: string
